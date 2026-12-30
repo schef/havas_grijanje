@@ -1,0 +1,159 @@
+import asyncio
+import common
+import common_pins
+import struct
+import machine, onewire, ds18x20
+import app_config
+
+environment_sensors = []
+realtime_sensors = []
+on_state_change_cb = None
+
+alias = {
+##### wine cooler #####
+    "28ffb23484160547": "air", #narancasti
+    "28bb3749f6c73cdc": "liquid",
+##### beer cooler #####
+    "28a42f54000000df": "air", #narancasti
+    "2859775200000045": "liquid",
+##### skrinja #####
+    "2821cd5300000001": "air", #narancasti vezica
+    "2898445000000020": "liquid",
+##### beer old cooler #####
+    "280e9449f6553c1f": "air", #narancasti vezica
+    "28406752000000f4": "liquid",
+}
+alias.update(app_config.SENSOR_ALIASES)
+
+class DsTempReader:
+    def __init__(self, ds_pin, alias):
+        self.ds_pin = ds_pin
+        self.alias = alias
+        self.ds_sensor = ds18x20.DS18X20(onewire.OneWire(machine.Pin(self.ds_pin)))
+        self.dirty = False
+        self.data = {}
+        self.error_msg = None
+        self.timestamp = None
+        self.timeout = 10 * 1000
+        self.last_success = None
+
+    def get_name(self, rom):
+        return ''.join(struct.pack('B', x).hex() for x in rom)
+
+    async def action(self):
+        self.dirty = True
+        try:
+            roms = self.ds_sensor.scan()
+            if not roms:
+                self.data = {}
+                self.last_success = None
+                self.error_msg = 'No DS18B20 sensors found'
+                return
+            self.ds_sensor.convert_temp()
+            await asyncio.sleep_ms(750)
+            readings = {}
+            for rom in roms:
+                name = self.get_name(rom)
+                temp = self.ds_sensor.read_temp(rom)
+                readings[alias.get(name, name)] = temp
+            self.data = readings
+            self.last_success = common.get_millis()
+            self.error_msg = None
+        except Exception as e:
+            self.data = {}
+            self.last_success = None
+            print("[SENSORS]: ERROR @ %s read with %s" % (self.alias, e))
+            self.error_msg = str(e)
+
+    def get_temperature(self):
+        return self.data
+
+def register_on_state_change_callback(cb):
+    global on_state_change_cb
+    print("[SENSORS]: register on state change cb")
+    on_state_change_cb = cb
+
+def init():
+    print("[SENSORS]: init")
+    global environment_sensors, realtime_sensors
+    environment_sensors.clear()
+    realtime_sensors.clear()
+    environment_sensors.append(DsTempReader(common_pins.ONEWIRE.id, alias="DSTEMP"))
+
+
+def get_temperature(name):
+    for sensor in environment_sensors:
+        if sensor.last_success is None or common.millis_passed(sensor.last_success) > app_config.MAX_TEMPERATURE_AGE_MS:
+            continue
+        value = sensor.data.get(name)
+        if isinstance(value, (int, float)) and -5.0 < value < 50.0:
+            return value
+    return None
+
+async def environment_sensors_action():
+    print("[SENSORS]: environment_sensors_action")
+    while True:
+        for sensor in environment_sensors:
+            if sensor.timestamp is None or common.millis_passed(sensor.timestamp) >= sensor.timeout:
+                sensor.timestamp = common.get_millis()
+                await sensor.action()
+                if sensor.dirty:
+                    sensor.dirty = False
+                    if on_state_change_cb is not None:
+                        if sensor.alias == "DSTEMP":
+                            on_state_change_cb('air', sensor.data.get('air'))
+                            on_state_change_cb('liquid', sensor.data.get('liquid'))
+                            on_state_change_cb(sensor.alias, sensor.data)
+                        else:
+                            on_state_change_cb(sensor.alias, sensor.data)
+
+            if sensor.error_msg is not None:
+                if on_state_change_cb is not None:
+                    on_state_change_cb(f"{sensor.alias}_ERROR", sensor.error_msg)
+                sensor.error_msg = None
+            await asyncio.sleep_ms(50)
+
+async def realtime_sensors_action():
+    print("[SENSORS]: realtime_sensors_action")
+    while True:
+        for sensor in realtime_sensors:
+            sensor.action()
+            if sensor.dirty:
+                sensor.dirty = False
+                if on_state_change_cb is not None:
+                    on_state_change_cb(sensor.alias, sensor.data)
+        await asyncio.sleep_ms(0)
+
+def on_data_request(thing):
+    print("[SENSORS]: on_data_request[%s][%s]" % (thing.alias, thing.data))
+    for sensor in environment_sensors:
+        if sensor.alias == thing.alias or thing.path in ('air', 'liquid', 'dstemp/error'):
+            if thing.data == "request":
+                print(f"[SENSORS]: request {sensor.alias} data")
+                sensor.timestamp = None
+            elif "timeout" in thing.data:
+                try:
+                    timeout = int(thing.data.split(" ")[1])
+                    if not 1000 <= timeout <= 20000:
+                        raise ValueError('Sensor interval must be 1000..20000 ms')
+                    sensor.timeout = timeout
+                except Exception as e:
+                    print("[SENSORS]: Error: timeout with %s" % (e))
+
+def test_print(alias, data):
+    print("[SENSORS]: CB -- alias[%s], data[%s]" % (alias, data))
+
+async def test_add_tasks():
+    print("[SENSORS]: test_add_tasks")
+    tasks = []
+    tasks.append(asyncio.create_task(realtime_sensors_action()))
+    tasks.append(asyncio.create_task(environment_sensors_action()))
+    for task in tasks:
+        await task
+        print("[SENSORS]: Error: loop task finished!")
+
+def test_start():
+    print("[SENSORS]: test_start")
+    init()
+    register_on_state_change_callback(test_print)
+    asyncio.run(test_add_tasks())
