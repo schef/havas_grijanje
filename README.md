@@ -9,18 +9,23 @@ MicroPython experiments and heating-controller development on Raspberry Pi Pico 
 Local credentials belong in `src/credentials.py` (Git-ignored). Start from
 `src/credentials.py.example` when configuring another device.
 
-The fermenter application runs alongside the stable MQTT console and starts
-disarmed. The bare-board development profile disables the display and buttons.
-Heating/cooling outputs initialize off; valid liquid-temperature readings and
-explicit arming are required for normal control commands.
+The heating application runs alongside the stable MQTT console and starts
+disarmed. All pump control and fault handling live in `src/heating_logic.py`.
+It uses the input/output/return sensors from `rpi_remote_mqtt`'s `grijanje`
+project, with one active-high pump output on GP26. The bare-board profile
+disables the display and buttons. Valid input/output readings and explicit
+arming are required for normal control commands.
 
 Build an application bundle and transfer it through the existing TLS broker:
 
 ```sh
-.venv/bin/python tools/build_fermenter.py build/my-version --version my-version
+.venv/bin/python tools/build_application.py build/my-version --version my-version
 .venv/bin/python mqtt_client.py --upload build/my-version
 ```
 
 Uploading stages the application. Activation and confirmation are separate
 commands documented in the update guide. No HTTPS hosting is needed for MQTT
-uploads. Physical heating/cooling equipment has not been validated.
+uploads. Physical heating equipment has not been validated.
+
+`heating_logic` selects sensor-driven control; when it is off, `pump` accepts
+manual commands. There are no compatibility topic aliases.

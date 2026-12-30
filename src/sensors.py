@@ -1,7 +1,6 @@
 import asyncio
 import common
 import common_pins
-import struct
 import machine, onewire, ds18x20
 import app_config
 
@@ -9,21 +8,14 @@ environment_sensors = []
 realtime_sensors = []
 on_state_change_cb = None
 
-alias = {
-##### wine cooler #####
-    "28ffb23484160547": "air", #narancasti
-    "28bb3749f6c73cdc": "liquid",
-##### beer cooler #####
-    "28a42f54000000df": "air", #narancasti
-    "2859775200000045": "liquid",
-##### skrinja #####
-    "2821cd5300000001": "air", #narancasti vezica
-    "2898445000000020": "liquid",
-##### beer old cooler #####
-    "280e9449f6553c1f": "air", #narancasti vezica
-    "28406752000000f4": "liquid",
-}
-alias.update(app_config.SENSOR_ALIASES)
+alias = app_config.SENSOR_ALIASES
+
+
+def linux_address(rom):
+    """Convert family + little-endian serial + CRC to Linux's family-serial ID."""
+    if len(rom) != 8:
+        raise ValueError('Expected an eight-byte OneWire ROM')
+    return '%02x-%s' % (rom[0], ''.join('%02x' % byte for byte in reversed(rom[1:7])))
 
 class DsTempReader:
     def __init__(self, ds_pin, alias):
@@ -38,7 +30,7 @@ class DsTempReader:
         self.last_success = None
 
     def get_name(self, rom):
-        return ''.join(struct.pack('B', x).hex() for x in rom)
+        return linux_address(rom)
 
     async def action(self):
         self.dirty = True
@@ -52,13 +44,19 @@ class DsTempReader:
             self.ds_sensor.convert_temp()
             await asyncio.sleep_ms(750)
             readings = {}
+            errors = []
             for rom in roms:
                 name = self.get_name(rom)
-                temp = self.ds_sensor.read_temp(rom)
-                readings[alias.get(name, name)] = temp
+                try:
+                    temp = self.ds_sensor.read_temp(rom)
+                    if not isinstance(temp, (int, float)) or not -55.0 <= temp <= 125.0:
+                        raise ValueError('Reading outside DS18B20 range')
+                    readings[alias.get(name, name)] = temp
+                except Exception as exc:
+                    errors.append('%s: %s' % (name, exc))
             self.data = readings
-            self.last_success = common.get_millis()
-            self.error_msg = None
+            self.last_success = common.get_millis() if readings else None
+            self.error_msg = '; '.join(errors) if errors else None
         except Exception as e:
             self.data = {}
             self.last_success = None
@@ -86,7 +84,7 @@ def get_temperature(name):
         if sensor.last_success is None or common.millis_passed(sensor.last_success) > app_config.MAX_TEMPERATURE_AGE_MS:
             continue
         value = sensor.data.get(name)
-        if isinstance(value, (int, float)) and -5.0 < value < 50.0:
+        if isinstance(value, (int, float)) and -55.0 <= value <= 125.0:
             return value
     return None
 
@@ -101,8 +99,8 @@ async def environment_sensors_action():
                     sensor.dirty = False
                     if on_state_change_cb is not None:
                         if sensor.alias == "DSTEMP":
-                            on_state_change_cb('air', sensor.data.get('air'))
-                            on_state_change_cb('liquid', sensor.data.get('liquid'))
+                            for name in ('input', 'output', 'return'):
+                                on_state_change_cb('temperature_' + name, sensor.data.get(name))
                             on_state_change_cb(sensor.alias, sensor.data)
                         else:
                             on_state_change_cb(sensor.alias, sensor.data)
@@ -127,18 +125,17 @@ async def realtime_sensors_action():
 def on_data_request(thing):
     print("[SENSORS]: on_data_request[%s][%s]" % (thing.alias, thing.data))
     for sensor in environment_sensors:
-        if sensor.alias == thing.alias or thing.path in ('air', 'liquid', 'dstemp/error'):
+        if sensor.alias == thing.alias or thing.path in ('temperature_input', 'temperature_output', 'temperature_return', 'dstemp/error'):
             if thing.data == "request":
                 print(f"[SENSORS]: request {sensor.alias} data")
                 sensor.timestamp = None
-            elif "timeout" in thing.data:
-                try:
-                    timeout = int(thing.data.split(" ")[1])
-                    if not 1000 <= timeout <= 20000:
-                        raise ValueError('Sensor interval must be 1000..20000 ms')
-                    sensor.timeout = timeout
-                except Exception as e:
-                    print("[SENSORS]: Error: timeout with %s" % (e))
+            elif thing.path == 'dstemp' and thing.data.startswith('timeout '):
+                timeout = int(thing.data.split(' ')[1])
+                if not 1000 <= timeout <= 20000:
+                    raise ValueError('Sensor interval must be 1000..20000 ms')
+                sensor.timeout = timeout
+            else:
+                raise ValueError('Temperature topics are read-only; use the development console for simulation')
 
 def test_print(alias, data):
     print("[SENSORS]: CB -- alias[%s], data[%s]" % (alias, data))

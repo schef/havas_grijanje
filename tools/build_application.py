@@ -1,4 +1,4 @@
-"""Package the fermenter modules without stable runtime files or credentials."""
+"""Package application modules without stable runtime files or credentials."""
 import argparse
 from pathlib import Path
 import shutil
@@ -17,7 +17,7 @@ def main():
     parser.add_argument('--version', required=True)
     parser.add_argument('--base-url', help='Optional HTTPS URL; MQTT needs no hosting')
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory(prefix='fermenter-build-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='application-build-') as temporary:
         source = Path(temporary)
         for path in (root / 'src').glob('*.py'):
             if path.name not in STABLE:

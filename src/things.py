@@ -7,7 +7,6 @@ import leds
 import phy_interface
 import wlan
 import oled_display
-import control_safety
 
 class Thing:
     def __init__(self, path=None, alias=None, ignore_duplicates_out=False, ignore_duplicates_in=False, cb_out=None, cb_in=None):
@@ -22,30 +21,24 @@ class Thing:
         self.cb_in = cb_in
 
 things = [
-    Thing('control/armed', cb_in=control_safety.on_request),
-    Thing('control/status', cb_in=control_safety.on_request),
+    Thing('control/armed', cb_in=phy_interface.on_data_received),
+    Thing('control/status', cb_in=phy_interface.on_data_received),
     Thing('error'),
     # sensors
     Thing("dstemp", alias="DSTEMP", cb_in=sensors.on_data_request),
     Thing("dstemp/error", alias="DSTEMP_ERROR", cb_in=sensors.on_data_request),
-    Thing("air", alias="AIR", cb_in=sensors.on_data_request),
-    Thing("liquid", alias="LIQUID", cb_in=sensors.on_data_request),
+    Thing('temperature_input', alias='INPUT', cb_in=sensors.on_data_request),
+    Thing('temperature_output', alias='OUTPUT', cb_in=sensors.on_data_request),
+    Thing('temperature_return', alias='RETURN', cb_in=sensors.on_data_request),
 
     # phy outputs
-    Thing("test/led", alias="ONBOARD_LED", cb_in=leds.on_relay_direct),
-    Thing("r/cooling", alias="COOLING", cb_in=leds.on_relay_direct),
-    Thing("r/heating", alias="HEATING", cb_in=leds.on_relay_direct),
+    Thing('pump', alias='HEATING', cb_in=phy_interface.on_data_received),
 
     # logic
     Thing("version", cb_in=version.req_version),
     Thing("heating_logic", alias="HEATING_LOGIC", cb_in=phy_interface.on_data_received),
-    Thing("heating_on_timeout", alias="HEATING_ON_TIMEOUT", cb_in=phy_interface.on_data_received),
-    Thing("heating_off_timeout", alias="HEATING_OFF_TIMEOUT", cb_in=phy_interface.on_data_received),
-    Thing("cooling_logic", alias="COOLING_LOGIC", cb_in=phy_interface.on_data_received),
-    Thing("cooling_on_timeout", alias="COOLING_ON_TIMEOUT", cb_in=phy_interface.on_data_received),
-    Thing("cooling_off_timeout", alias="COOLING_OFF_TIMEOUT", cb_in=phy_interface.on_data_received),
-    Thing("auto_logic", alias="AUTO_LOGIC", cb_in=phy_interface.on_data_received),
-    Thing("auto_target_temperature", alias="AUTO_TARGET_TEMPERATURE", cb_in=phy_interface.on_data_received),
+    Thing('temperature_input_limit', cb_in=phy_interface.on_data_received),
+    Thing('temperature_output_limit', cb_in=phy_interface.on_data_received),
     Thing("heartbeat"),
 ]
 
@@ -99,7 +92,7 @@ def on_button_state_change_callback(alias, data):
             phy_interface.handle_buttons(t)
 
 def on_phy_interface_advertise_state_callback(alias, state):
-    t = get_thing_from_alias(alias)
+    t = get_thing_from_path(alias) or get_thing_from_alias(alias)
     if t is not None:
         send_msg_req(t, state)
 

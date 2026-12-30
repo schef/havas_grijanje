@@ -38,17 +38,10 @@ def display_home():
     oled.text(f"WIFI: {wifi_status}", 4, 1 * (8 + 2), 0xFFFF)
     if wlan.wlan.isconnected():
         oled.text(f" RSSI: {wlan.rssi}", 4, 2 * (8 + 2), 0xFFFF)
-    temperatures = sensors.environment_sensors[0].get_temperature()
-    temperature_liquid = temperatures.get("liquid")
-    temperature_air = temperatures.get("air")
-    if temperature_liquid is None or temperature_liquid < -99.0 or temperature_liquid > 200.0:
-        oled.text(f"LIQ: N/A C", 4, 3 * (8 + 2), 0xFFFF)
-    else:
-        oled.text(f"LIQ: {temperature_liquid:.1f} C", 4, 3 * (8 + 2), 0xFFFF)
-    if temperature_air is None or temperature_air < -99.0 or temperature_air > 200.0:
-        oled.text(f"AIR: N/A C", 4, 4 * (8 + 2), 0xFFFF)
-    else:
-        oled.text(f"AIR: {temperature_air:.1f} C", 4, 4 * (8 + 2), 0xFFFF)
+    for row, name in enumerate(('input', 'output', 'return')):
+        value = sensors.get_temperature(name)
+        text = '%s: N/A C' % name[:3].upper() if value is None else '%s: %.1f C' % (name[:3].upper(), value)
+        oled.text(text, 4, (row + 3) * 10, 0xFFFF)
     oled.show()
 
 ##### MENU GENERIC #####

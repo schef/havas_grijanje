@@ -1,8 +1,15 @@
-"""Application hardware profile. Current development target is a bare Pico."""
+"""Heating-pump profile. Current development target is a bare Pico."""
 DISPLAY_ENABLED = False
 BUTTONS_ENABLED = False
 MAX_TEMPERATURE_AGE_MS = 30000
 
-# Add actual DS18B20 ROM addresses here when attaching sensors.
-# Example: {'0123456789abcdef': 'liquid'}
-SENSOR_ALIASES = {}
+INPUT_LIMIT = 29.0
+OUTPUT_LIMIT = 38.0
+
+# Linux OneWire identifiers from rpi_remote_mqtt/rpi_peripherals_grijanje.py.
+# sensors.py converts scanned ROM bytes to this format; no CRC is guessed.
+SENSOR_ALIASES = {
+    '28-051684308bff': 'input',
+    '28-0516843330ff': 'output',
+    '28-051684344cff': 'return',
+}

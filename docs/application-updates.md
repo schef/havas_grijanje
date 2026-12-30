@@ -20,9 +20,10 @@ A selected application slot takes precedence over `console_only`; that setting
 controls the fallback to the original root-level fermenter application when no
 slot is selected. Installed applications may access hardware themselves.
 
-The fermenter is migrated into this contract: `application.main()` calls
-`runner.control_main()`, which owns the sensor, control, heartbeat, command, and
-safety tasks. It reuses the stable Wi-Fi/MQTT services. A control task failure
+The heating application uses this contract: `application.main()` calls
+`runner.control_main()`, which owns the sensor, heating, heartbeat, and command
+tasks. `heating_logic.py` includes automatic/manual control and fault handling.
+It reuses the stable Wi-Fi/MQTT services. A control task failure
 disarms outputs and propagates to the update runtime. Read [controller.md](controller.md)
 before connecting equipment.
 
@@ -38,9 +39,9 @@ Limits:
 ## Recommended: build and upload through MQTT
 
 ```sh
-.venv/bin/python tools/build_fermenter.py build/fermenter-dev-2 \
-  --version fermenter-dev-2
-.venv/bin/python mqtt_client.py --upload build/fermenter-dev-2
+.venv/bin/python tools/build_application.py build/grijanje-dev-2 \
+  --version grijanje-dev-2
+.venv/bin/python mqtt_client.py --upload build/grijanje-dev-2
 .venv/bin/python mqtt_client.py --update activate
 ```
 
@@ -120,7 +121,7 @@ Equivalent interactive commands are:
 
 ```text
 update status
-update upload build/fermenter-dev-2
+update upload build/grijanje-dev-2
 update abort
 update stage HTTPS_MANIFEST_URL MANIFEST_SHA256
 update activate
@@ -213,9 +214,17 @@ Verified on the connected Pico 2 W on December 30, 2026:
 - Manual rollback restored the previous controller version; switching back to
   the latest version also succeeded.
 
-Final verified deployment: `fermenter-dev-2` in slot `a`, with `fermenter-dev-1`
-in slot `b` available for rollback. The controller is disarmed, GP26/GP27 are high
-(the configured off levels), and no trial, transfer, or watchdog is active.
+The initial controller deployment used `fermenter-dev-2` and active-low heating
+and cooling outputs. The heating-pump port supersedes that application and uses
+an active-high GP26 output. Both slots must contain the new heating application
+before connecting the pump relay; older fermenter rollback images use incompatible
+control logic and polarity. See [controller.md](controller.md) for the current
+sensor roles, limits, and wiring assumptions.
+
+The subsequent `grijanje-dev-1` port was accepted in both slots, replacing the
+fermenter rollback images. Its 20-file bundle is 110332 bytes; both copies and
+the stable runtime/configuration were verified by hash against local files.
+See the controller guide for the bare-board heating tests and current state.
 
 The temporary HTTPS server is stopped and its test certificate was removed from
 the device. Physical power cuts, real DS18B20 readings, external relay behavior,

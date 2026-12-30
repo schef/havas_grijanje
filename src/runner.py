@@ -5,8 +5,6 @@ import leds
 import phy_interface
 import sensors
 import heating_logic
-import cooling_logic
-import auto_logic
 import wlan
 import mqtt
 import heartbeat
@@ -14,7 +12,6 @@ import things
 import oled_display
 import version
 import app_config
-import control_safety
 
 async def process_time_measure(timeout=20):
     print("[RUNNER]: start process_time_measure")
@@ -45,10 +42,9 @@ def init():
     phy_interface.init()
     sensors.init()
     heating_logic.init()
-    cooling_logic.init()
-    auto_logic.init()
     things.init()
-    control_safety.disarm('Startup: explicit arming required')
+    heating_logic.stop('Startup: explicit arming required')
+    heating_logic.advertise(force=True)
     leds.force_advertise_states()
     if app_config.DISPLAY_ENABLED:
         oled_display.init()
@@ -65,10 +61,8 @@ async def control_main():
     coroutines = [
         ('sensors', sensors.environment_sensors_action()),
         ('heating', heating_logic.loop()),
-        ('cooling', cooling_logic.loop()),
-        ('automatic', auto_logic.loop()),
-        ('safety', control_safety.loop()),
         ('heartbeat', heartbeat.action()),
+        ('indicator', heartbeat.indicator()),
         ('commands', things.loop_async()),
     ]
     if app_config.BUTTONS_ENABLED:
@@ -78,7 +72,7 @@ async def control_main():
             tasks.append(asyncio.create_task(_watch(name, coroutine)))
         await asyncio.gather(*tasks)
     finally:
-        control_safety.disarm('Application task stopped')
+        heating_logic.stop('Application task stopped')
         mqtt.register_on_message_received_callback(None)
         for task in tasks:
             task.cancel()

@@ -69,7 +69,9 @@ execution. With no selected application slot, `console_only = True` starts
 networking and the console without the root-level controller. An installed slot
 takes precedence. The development Pico now runs the migrated controller, so
 `request version`, `request dstemp`, and `request control/status` are available.
-It starts disarmed and reports missing sensors on the bare board.
+It starts disarmed and reports missing sensors on the bare board. The heating
+port exposes `temperature_input`, `temperature_output`, `temperature_return`,
+`pump`, and `heating_logic`; see [controller.md](controller.md) for mode commands.
 
 Security and operational limits:
 

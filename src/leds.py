@@ -2,12 +2,12 @@ import asyncio
 import time
 import common
 import common_pins
+import credentials
 
 relays = []
 leds = []
 
 relay_pins = [
-    common_pins.COOLING,
     common_pins.HEATING,
 ]
 
@@ -24,11 +24,9 @@ class Led:
 
     def set_state(self, state):
         state = int(bool(state))
-        if state and self.name in (common_pins.HEATING.name, common_pins.COOLING.name):
-            import control_safety
-            control_safety.require_on()
-            if any(relay is not self and relay.state for relay in relays):
-                raise ValueError('Heating and cooling cannot be on together')
+        if state and self.name == common_pins.HEATING.name:
+            import heating_logic
+            heating_logic.require_on()
         self.output.value(1 - state if self.active_low else state)
         self.state = state
         if advertise_state_callback is not None:
@@ -73,9 +71,10 @@ def get_led_by_name(name):
 def on_relay_direct(thing):
     state = int(thing.data) if thing.data in ("0", "1", 0, 1) else None
     if state is not None:
-        if thing.alias in (common_pins.HEATING.name, common_pins.COOLING.name):
-            import auto_logic
-            auto_logic.stop()
+        if thing.alias == common_pins.HEATING.name:
+            import heating_logic
+            heating_logic.set_pump(state)
+            return
         led = get_led_by_name(thing.alias)
         if led is not None:
             if led.state != state:
@@ -111,7 +110,7 @@ def test_leds():
 
 def init_relays():
     for pin in relay_pins:
-        relays.append(Led(pin.id, pin.name, active_low=True))
+        relays.append(Led(pin.id, pin.name, active_low=getattr(credentials, 'pump_active_low', False)))
 
 def init_leds():
     for pin in led_pins:

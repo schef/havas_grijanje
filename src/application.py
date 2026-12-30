@@ -1,15 +1,15 @@
-"""Updateable fermenter application, sharing the stable networking runtime."""
+"""Updateable heating-pump application, sharing the stable networking runtime."""
 import runner
-import control_safety
+import heating_logic
 from version import VERSION as version
 
 
 def prepare_update():
-    control_safety.disarm('Update or reboot requested')
+    heating_logic.stop('Update or reboot requested')
 
 
 def shutdown():
-    control_safety.disarm('Application stopped')
+    heating_logic.stop('Application stopped')
 
 
 async def main():
