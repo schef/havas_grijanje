@@ -7,7 +7,7 @@ import sys
 import tempfile
 
 STABLE = {'main.py', 'boot.py', 'credentials.py', 'mqtt.py', 'wlan.py',
-          'remote_console.py', 'app_update.py', 'lib_mqtt_as.py'}
+          'remote_console.py', 'app_update.py', 'lib_mqtt_as.py', 'slot_wifi.py'}
 
 
 def main():
@@ -16,6 +16,7 @@ def main():
     parser.add_argument('destination', type=Path)
     parser.add_argument('--version', required=True)
     parser.add_argument('--base-url', help='Optional HTTPS URL; MQTT needs no hosting')
+    parser.add_argument('--wifi-config', type=Path, help='Private JSON with new ssid/password; omit to inherit on device')
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix='application-build-') as temporary:
         source = Path(temporary)
@@ -30,6 +31,8 @@ def main():
                    str(args.destination), '--version', args.version]
         if args.base_url:
             command.extend(['--base-url', args.base_url])
+        if args.wifi_config:
+            command.extend(['--wifi-config', str(args.wifi_config.resolve())])
         subprocess.run(command, check=True)
 
 

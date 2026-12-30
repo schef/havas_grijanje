@@ -4,6 +4,7 @@ MicroPython experiments and heating-controller development on Raspberry Pi Pico 
 
 - [MQTT console and testing](docs/mqtt-testing.md)
 - [Python application updates over MQTT or HTTPS](docs/application-updates.md)
+- [Per-slot Wi-Fi settings and credential updates](docs/wifi-updates.md)
 - [Controller configuration and hardware validation](docs/controller.md)
 
 Local credentials belong in `src/credentials.py` (Git-ignored). Start from

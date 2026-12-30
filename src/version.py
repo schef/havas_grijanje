@@ -1,4 +1,4 @@
-VERSION = 'grijanje-dev-6'
+VERSION = 'grijanje-dev-7'
 
 def req_version(thing):
     print("[VER] req_version %s" % (str(thing.data)))

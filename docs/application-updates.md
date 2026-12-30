@@ -7,7 +7,7 @@ unchanged. MQTT uploads use the existing broker and need no separate hosting.
 
 ## Application contract
 
-A bundle is a flat directory of Python modules, including `application.py` with
+A bundle is a flat directory of Python modules and an optional `wifi_config.json`, including `application.py` with
 an `async def main()` coroutine that continues running and yields regularly.
 See `examples/update_app/application.py` for a harmless example.
 
@@ -29,12 +29,18 @@ before connecting equipment.
 
 Limits:
 
-- 1–64 flat `.py` files, at most 64 KiB each and 512 KiB total.
+- Up to 63 flat `.py` files, at most 64 KiB each, plus one Wi-Fi configuration
+  file of at most 1024 bytes, within a 512 KiB total limit. Ordinary host bundles
+  reserve space for the configuration inherited on the device.
 - Python package directories, assets, and `.mpy` files are not supported yet.
 - Stable files such as `main.py`, `credentials.py`, `mqtt.py`, `wlan.py`,
-  `remote_console.py`, `app_update.py`, and `lib_mqtt_as.py` cannot appear in a
+  `remote_console.py`, `app_update.py`, `slot_wifi.py`, and `lib_mqtt_as.py` cannot appear in a
   bundle. The existing stable runtime is deployed through USB.
 - All source files are syntax-checked on the Pico before staging completes.
+- Wi-Fi settings are validated as data. Omitted settings inherit from the active
+  slot; explicit changes use `--wifi-config` with MQTT delivery. Application
+  rollback restores the previous slot's Wi-Fi settings too. See
+  [Wi-Fi updates](wifi-updates.md) for private-file handling and network fallback.
 
 ## Recommended: build and upload through MQTT
 

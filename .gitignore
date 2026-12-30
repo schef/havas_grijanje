@@ -6,3 +6,5 @@ build/
 
 # Local device credentials
 src/credentials.py
+wifi_config.json
+wifi_config*.json

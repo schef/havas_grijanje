@@ -7,19 +7,24 @@ mac = None
 rssi = 0
 on_connection_changed_callback = None
 reboot_requested = False
+_wifi = None
 
 def init():
-    global wlan, mac
+    global wlan, mac, _wifi
+    import app_update
+    import slot_wifi
+    _wifi = slot_wifi.read(app_update._slot)
     wlan = network.WLAN(network.STA_IF)
+    # Discard any connection retained across a soft reboot before trying this slot.
+    wlan.active(False)
     wlan.active(True)
     mac = "".join(['{:02X}'.format(x) for x in wlan.config('mac')])
 
 async def connect_wifi():
     global rssi
     if not wlan.isconnected():
-        print(f"[WLAN]: scan[{wlan.scan()}]")
         print("[WLAN]: connecting")
-        wlan.connect(credentials.wifi_ssid, credentials.wifi_password)
+        wlan.connect(_wifi['ssid'], _wifi['password'])
         counter = 0
         while not wlan.isconnected():
             await asyncio.sleep(1)

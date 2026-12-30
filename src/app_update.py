@@ -1,6 +1,6 @@
 """Application slots with connectivity-based trial acceptance.
 
-Stable networking, credentials, this module, and main.py are never updated here.
+Stable networking, broker credentials, this module, and main.py are never updated here.
 Applications supply application.py with an async main() entry point.
 """
 import asyncio
@@ -15,7 +15,7 @@ ROOT = 'applications'
 TRIAL_SECONDS = 120
 MAX_TOTAL = 512 * 1024
 RESERVED = ('main.py', 'boot.py', 'credentials.py', 'mqtt.py', 'wlan.py',
-            'remote_console.py', 'app_update.py', 'lib_mqtt_as.py')
+            'remote_console.py', 'app_update.py', 'lib_mqtt_as.py', 'slot_wifi.py')
 _state = None
 _generation = -1
 _slot = None
@@ -184,16 +184,21 @@ def _validate_manifest(manifest):
     total = 0
     for item in files:
         name = item['path']
-        if not isinstance(name, str) or not name.endswith('.py') or not name[:-3] or name[0] not in '_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ' or any(c not in '_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789' for c in name[:-3]) or name in RESERVED or name in names:
+        python_name = isinstance(name, str) and name.endswith('.py') and bool(name[:-3]) and name[0] in '_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ' and all(c in '_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789' for c in name[:-3])
+        if (not python_name and name != 'wifi_config.json') or name in RESERVED or name in names:
             raise ValueError('Invalid, duplicate, or reserved application filename')
         if not isinstance(item['size'], int) or not 0 <= item['size'] <= 65536:
             raise ValueError('Application file exceeds 64 KiB')
+        if name == 'wifi_config.json' and not 0 < item['size'] <= 1024:
+            raise ValueError('Wi-Fi settings must contain 1..1024 bytes')
         if not isinstance(item['sha256'], str) or len(item['sha256']) != 64:
             raise ValueError('Invalid file SHA-256')
         names.add(name)
         total += item['size']
     if 'application.py' not in names or total > MAX_TOTAL:
         raise ValueError('application.py required; maximum application size is 512 KiB')
+    if 'wifi_config.json' not in names and (len(files) >= 64 or total + 1024 > MAX_TOTAL):
+        raise ValueError('Leave room for inherited Wi-Fi settings in the application slot')
     return total
 
 
@@ -205,7 +210,10 @@ def _application_hook(name):
 
 
 def _prepare_slot(total):
+    import slot_wifi
     state = _load()
+    slot_wifi.snapshot(state.get('active'))
+    current_wifi = slot_wifi.read(state.get('active'))
     fs = os.statvfs('/')
     if fs[0] * fs[3] < total + 32768:
         raise OSError('Insufficient free filesystem space')
@@ -224,11 +232,20 @@ def _prepare_slot(total):
         pass
     for name in os.listdir(folder):
         os.remove(folder + '/' + name)
+    slot_wifi.write(slot, current_wifi)
     return slot, folder
 
 
 def _finish_slot(slot, manifest):
+    import slot_wifi
     folder = '%s/%s' % (ROOT, slot)
+    # Make the inherited configuration part of the installed manifest as well.
+    manifest = manifest.copy()
+    manifest['files'] = manifest['files'][:]
+    if not any(item['path'] == slot_wifi.FILENAME for item in manifest['files']):
+        with open(folder + '/' + slot_wifi.FILENAME, 'rb') as file:
+            data = file.read()
+        manifest['files'].append({'path': slot_wifi.FILENAME, 'size': len(data), 'sha256': _digest(data)})
     total = 0
     for item in manifest['files']:
         target = folder + '/' + item['path']
@@ -244,8 +261,11 @@ def _finish_slot(slot, manifest):
         import binascii
         if size != item['size'] or binascii.hexlify(digest.digest()).decode() != item['sha256'].lower():
             raise ValueError('Application file integrity mismatch: ' + item['path'])
-        with open(target) as file:
-            compile(file.read(), item['path'], 'exec')
+        if item['path'] == slot_wifi.FILENAME:
+            slot_wifi.read_file(target)
+        else:
+            with open(target) as file:
+                compile(file.read(), item['path'], 'exec')
         total += size
         gc.collect()
     with open(folder + '/_manifest.json', 'w') as file:
@@ -419,6 +439,9 @@ def prepare_boot():
         _save(state)
         import machine
         _wdt = machine.WDT(timeout=8000)
+    if _slot is not None:
+        import slot_wifi
+        slot_wifi.snapshot(_slot)
     return _slot is not None
 
 

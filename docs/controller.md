@@ -142,3 +142,7 @@ The stable updater and MQTT module were updated over USB. A startup race in the
 first trial caused rollback; the MQTT connection check now handles an
 uninitialized client, and the repeated trial succeeded. Final state: heating
 logic enabled, pump off, GP26 low, four LED blinks because probes are absent.
+
+The subsequent `grijanje-dev-7` release supports per-slot Wi-Fi configuration
+through the stable runtime. Control behavior is unchanged. See
+[Wi-Fi updates](wifi-updates.md) for credential changes and rollback.
