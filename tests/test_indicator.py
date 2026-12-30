@@ -12,7 +12,7 @@ class IndicatorTests(unittest.TestCase):
         self.wifi = True
         self.mqtt = True
         self.temps = {'input': 35, 'output': 35}
-        self.control = types.SimpleNamespace(armed=True)
+        self.control = types.SimpleNamespace(logic_enabled=True)
         modules = patch.dict(sys.modules, {
             'things': types.SimpleNamespace(),
             'wlan': types.SimpleNamespace(wlan=object(), check_link=lambda: self.wifi),
@@ -28,7 +28,7 @@ class IndicatorTests(unittest.TestCase):
 
     def test_codes_and_priority(self):
         self.assertEqual(self.module.indicator_code(), 1)
-        self.control.armed = False
+        self.control.logic_enabled = False
         self.assertEqual(self.module.indicator_code(), 5)
         self.temps['input'] = None
         self.assertEqual(self.module.indicator_code(), 4)

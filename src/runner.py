@@ -43,7 +43,6 @@ def init():
     sensors.init()
     heating_logic.init()
     things.init()
-    heating_logic.stop('Startup: explicit arming required')
     heating_logic.advertise(force=True)
     leds.force_advertise_states()
     if app_config.DISPLAY_ENABLED:

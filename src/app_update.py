@@ -1,4 +1,4 @@
-"""HTTPS application slots with trial boot and explicit acceptance.
+"""Application slots with connectivity-based trial acceptance.
 
 Stable networking, credentials, this module, and main.py are never updated here.
 Applications supply application.py with an async main() entry point.
@@ -370,14 +370,16 @@ def activate():
     state.update(pending=slot, started=False, staged=None)
     _save(state)
     asyncio.create_task(_restart())
-    return 'Rebooting into trial; confirm within 120 seconds after startup'
+    return 'Rebooting into trial; Wi-Fi and MQTT must connect within 120 seconds'
 
 
 def confirm():
     global _trial
     state = _load().copy()
-    if not _trial or state.get('pending') != _slot or _app_error:
-        raise ValueError('No healthy running trial to confirm')
+    if not _trial or state.get('pending') != _slot:
+        raise ValueError('No running trial to confirm')
+    if not _connected():
+        raise ValueError('Trial requires Wi-Fi and MQTT connectivity')
     state.update(previous=state.get('active'), active=_slot, pending=None, started=False)
     _save(state)
     _trial = False
@@ -424,12 +426,22 @@ async def guard():
     import time
     start = time.ticks_ms()
     while True:
+        if _trial and _connected():
+            confirm()
+            # Clear the hardware watchdog by rebooting into the accepted slot.
+            await _restart()
         if _trial and time.ticks_diff(time.ticks_ms(), start) >= TRIAL_SECONDS * 1000:
             import machine
             machine.reset()
         if _wdt:
             _wdt.feed()
         await asyncio.sleep_ms(500)
+
+
+def _connected():
+    import wlan
+    import mqtt
+    return wlan.wlan is not None and wlan.check_link() and mqtt.is_connected()
 
 
 async def run_application():
@@ -448,6 +460,5 @@ async def run_application():
             _application_hook('shutdown')
         except Exception as shutdown_error:
             print('[UPDATE]: shutdown failed:', type(shutdown_error).__name__)
-        if _trial:
-            import machine
-            machine.reset()
+        # Keep networking and the console available for repairing the application.
+        # Trial acceptance depends only on connectivity.

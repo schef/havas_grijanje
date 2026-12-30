@@ -10,11 +10,12 @@ Local credentials belong in `src/credentials.py` (Git-ignored). Start from
 `src/credentials.py.example` when configuring another device.
 
 The heating application runs alongside the stable MQTT console and starts
-disarmed. All pump control and fault handling live in `src/heating_logic.py`.
+with sensor-driven control enabled. All pump control and fault handling live in `src/heating_logic.py`.
 It uses the input/output/return sensors from `rpi_remote_mqtt`'s `grijanje`
 project, with one active-high pump output on GP26. The bare-board profile
-disables the display and buttons. Valid input/output readings and explicit
-arming are required for normal control commands.
+disables the display and buttons. Sensor-driven operation requires valid
+input/output readings; manual pump control is independent of sensors. There is
+no arming step. Local control continues without MQTT.
 
 Build an application bundle and transfer it through the existing TLS broker:
 

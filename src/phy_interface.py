@@ -16,7 +16,6 @@ def advertise_state(path, value):
 
 def on_data_received(thing):
     setters = {
-        'control/armed': heating_logic.set_armed,
         'pump': heating_logic.set_pump,
         'heating_logic': heating_logic.set_enabled,
     }

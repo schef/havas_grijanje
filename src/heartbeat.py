@@ -13,7 +13,7 @@ def indicator_code():
         return 3
     if any(sensors.get_temperature(name) is None for name in ('input', 'output')):
         return 4
-    if not heating_logic.armed:
+    if not heating_logic.logic_enabled:
         return 5
     return 1
 

@@ -21,7 +21,6 @@ class Thing:
         self.cb_in = cb_in
 
 things = [
-    Thing('control/armed', cb_in=phy_interface.on_data_received),
     Thing('control/status', cb_in=phy_interface.on_data_received),
     Thing('error'),
     # sensors

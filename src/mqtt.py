@@ -71,7 +71,7 @@ def write_credentials_to_flash(server, username='', password=''):
     f.close()
 
 def is_connected():
-    return client.is_connected()
+    return client is not None and client.is_connected()
 
 def init():
     print("[MQTT]: init")

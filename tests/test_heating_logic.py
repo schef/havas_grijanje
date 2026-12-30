@@ -57,18 +57,22 @@ class HeatingTests(unittest.TestCase):
         self.sensors.environment_sensors.append(self.reader)
 
     def automatic(self):
-        self.logic.set_armed(True)
         self.logic.set_enabled(True)
 
-    def test_one_active_high_output_starts_disarmed(self):
+    def test_startup_enables_logic_and_waits_for_sensors(self):
         self.logic.init()
         self.assertEqual(len(self.leds.relays), 1)
         self.assertEqual(self.leds.relays[0].output.number, 26)
         self.assertEqual(self.leds.relays[0].output.initial, 0)
-        self.assertFalse(self.logic.armed)
-        self.assertFalse(self.logic.logic_enabled)
+        self.assertTrue(self.logic.logic_enabled)
+        self.reader.data = {}
+        self.logic.check()
+        self.assertFalse(self.logic.get_pump())
         with self.assertRaises(ValueError):
             self.leds.relays[0].set_state(1)
+        self.reader.data = {'input': 35, 'output': 35}
+        self.logic.check()
+        self.assertTrue(self.logic.get_pump())
 
     def test_linux_address_conversion_and_all_three_roles(self):
         # Synthetic ROM fixtures: the final byte is irrelevant to ID conversion.
@@ -89,7 +93,6 @@ class HeatingTests(unittest.TestCase):
             self.reader.data.update(input=inlet, output=outlet)
             self.logic.check()
             self.assertEqual(self.logic.get_pump(), expected, (inlet, outlet))
-            self.assertTrue(self.logic.armed)
             self.assertTrue(self.logic.logic_enabled)
 
     def test_return_is_informational(self):
@@ -105,7 +108,7 @@ class HeatingTests(unittest.TestCase):
             self.logic.check()
             self.assertTrue(self.logic.get_pump())
 
-    def test_manual_mode_and_output_overtemperature(self):
+    def test_manual_mode_ignores_sensors_and_thresholds(self):
         self.automatic()
         with self.assertRaises(ValueError):
             self.logic.set_pump(False)
@@ -116,49 +119,87 @@ class HeatingTests(unittest.TestCase):
         self.assertTrue(self.logic.get_pump())
         self.reader.data['output'] = 39
         self.logic.check()
+        self.assertTrue(self.logic.get_pump())
+        self.reader.data['output'] = None
+        self.logic.check()
+        self.assertTrue(self.logic.get_pump())
+        self.reader.data['output'] = 35
+        self.logic.check()
+        self.assertTrue(self.logic.get_pump())
+        self.logic.set_pump(False)
+        self.assertFalse(self.logic.get_pump())
+
+    def test_manual_mode_never_reads_sensors(self):
+        self.logic.set_enabled(False)
+        def unexpected_read(name):
+            raise AssertionError('Manual control must not read sensors')
+        self.sensors.get_temperature = unexpected_read
+        self.logic.set_pump(True)
+        self.logic.check()
+        self.assertTrue(self.logic.get_pump())
+        self.logic.set_pump(False)
+        self.assertFalse(self.logic.get_pump())
+
+    def test_switching_manual_to_logic_applies_sensor_checks(self):
+        self.reader.data = {}
+        self.logic.set_enabled(False)
+        self.logic.set_pump(True)
+        self.assertTrue(self.logic.get_pump())
+        self.logic.set_enabled(True)
+        self.assertFalse(self.logic.get_pump())
+
+    def test_manual_update_pause_still_applies(self):
+        self.logic.set_enabled(False)
+        self.logic.set_pump(True)
+        sys.modules['app_update']._trial = True
+        self.logic.check()
         self.assertFalse(self.logic.get_pump())
         with self.assertRaises(ValueError):
             self.logic.set_pump(True)
-        self.reader.data['output'] = 35
-        self.logic.check()
-        self.assertFalse(self.logic.get_pump())
 
     def test_missing_stale_and_invalid_critical_sensors(self):
+        self.logic.set_enabled(True)
         for name in ('input', 'output'):
             for value in (None, float('nan'), float('inf'), -127, 126):
                 self.reader.data = {'input': 35, 'output': 35, name: value}
-                with self.assertRaises(ValueError):
-                    self.logic.set_armed(True)
+                self.logic.check()
+                self.assertFalse(self.logic.get_pump())
         self.reader.data = {'input': 35, 'output': 35}
         self.automatic()
         self.now += 31000
         self.logic.check()
-        self.assertFalse(self.logic.armed)
+        self.assertTrue(self.logic.logic_enabled)
         self.assertFalse(self.logic.get_pump())
+        self.reader.last_success = self.now
+        self.logic.check()
+        self.assertTrue(self.logic.get_pump())
 
-    def test_mqtt_disconnect_latches_disarmed(self):
+    def test_mqtt_disconnect_does_not_stop_local_control(self):
         self.automatic()
         sys.modules['mqtt'].is_connected = lambda: False
         self.logic.check()
-        self.assertFalse(self.logic.armed)
-        self.assertFalse(self.logic.get_pump())
+        self.assertTrue(self.logic.logic_enabled)
+        self.assertTrue(self.logic.get_pump())
         sys.modules['mqtt'].is_connected = lambda: True
         self.logic.check()
-        self.assertFalse(self.logic.armed)
+        self.assertTrue(self.logic.get_pump())
 
-    def test_trial_and_upload_block_arming(self):
+    def test_trial_and_upload_pause_control(self):
         sys.modules['app_update']._trial = True
-        with self.assertRaises(ValueError):
-            self.logic.set_armed(True)
+        self.logic.set_enabled(True)
+        self.assertFalse(self.logic.get_pump())
+        self.assertTrue(self.logic.logic_enabled)
         sys.modules['app_update']._trial = False
         sys.modules['app_update'].upload_status = lambda: {'id': 'test'}
-        with self.assertRaises(ValueError):
-            self.logic.set_armed(True)
+        self.logic.check()
+        self.assertFalse(self.logic.get_pump())
+        sys.modules['app_update'].upload_status = lambda: None
+        self.logic.check()
+        self.assertTrue(self.logic.get_pump())
 
-    def test_update_stop_disarms_and_switches_output_off(self):
+    def test_update_stop_switches_output_off(self):
         self.automatic()
         self.logic.stop('Update requested')
-        self.assertFalse(self.logic.armed)
         self.assertFalse(self.logic.logic_enabled)
         self.assertEqual(self.leds.relays[0].output.value(), 0)
 
@@ -171,7 +212,7 @@ class HeatingTests(unittest.TestCase):
                            ('temperature_input_limit', 'bad')):
             with self.assertRaises(ValueError):
                 self.phy.on_data_received(types.SimpleNamespace(path=path, data=data))
-        self.logic.set_armed(True)
+        self.logic.set_enabled(False)
         self.phy.on_data_received(types.SimpleNamespace(path='pump', data='1'))
         self.assertTrue(self.logic.get_pump())
         self.phy.on_data_received(types.SimpleNamespace(path='heating_logic', data='0'))
@@ -181,7 +222,6 @@ class HeatingTests(unittest.TestCase):
         messages = {}
         self.logic.register_advertise_state_callback(lambda path, value: messages.update({path: value}))
         self.reader.data['input'] = 20
-        self.logic.set_armed(True)
         self.phy.on_data_received(types.SimpleNamespace(path='heating_logic', data='1'))
         self.assertTrue(self.logic.logic_enabled)
         self.assertFalse(self.logic.get_pump())
@@ -195,7 +235,8 @@ class HeatingTests(unittest.TestCase):
         self.assertTrue(self.logic.get_pump())
         self.assertEqual(messages['heating_logic'], '0')
         self.assertEqual(messages['pump'], '1')
-        for old in ('auto_logic', 'automatic', 'r/heating', 'temperature_return_limit'):
+        self.assertNotIn('armed', self.logic.get_status())
+        for old in ('control/armed', 'auto_logic', 'automatic', 'r/heating', 'temperature_return_limit'):
             self.assertNotIn(old, messages)
             for value in ('0', '1', 'request'):
                 with self.assertRaises(ValueError):

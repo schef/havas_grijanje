@@ -7,6 +7,8 @@ import unittest
 from unittest.mock import patch
 import types
 import base64
+import asyncio
+import time
 
 
 class UpdateTests(unittest.TestCase):
@@ -19,6 +21,14 @@ class UpdateTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.module.ROOT = self.temp.name + '/applications'
         self.machine = types.SimpleNamespace(WDT=lambda **kwargs: object())
+        self.wifi = True
+        self.mqtt = True
+        modules = patch.dict('sys.modules', {
+            'wlan': types.SimpleNamespace(wlan=object(), check_link=lambda: self.wifi),
+            'mqtt': types.SimpleNamespace(is_connected=lambda: self.mqtt),
+        })
+        modules.start()
+        self.addCleanup(modules.stop)
 
     def stage(self, source=b'async def main():\n    pass\n', name='application.py'):
         manifest = json.dumps({'version': 'unit-test', 'files': [
@@ -99,6 +109,64 @@ class UpdateTests(unittest.TestCase):
         self.module._state = None
         self.module._generation = -1
         self.assertEqual(self.module._load(), first)
+
+    def test_trial_acceptance_only_requires_connectivity(self):
+        self.module._load()
+        self.module._save({'active': 'a', 'pending': 'b', 'started': True})
+        self.module._slot = 'b'
+        self.module._trial = True
+        self.module._app_error = 'Broken application: remotely repairable'
+        self.wifi = False
+        with self.assertRaises(ValueError):
+            self.module.confirm()
+        self.wifi = True
+        self.mqtt = False
+        with self.assertRaises(ValueError):
+            self.module.confirm()
+        self.mqtt = True
+        self.module.confirm()
+        self.assertEqual(self.module._state['active'], 'b')
+
+    def test_guard_accepts_connected_trial_and_reboots(self):
+        self.module._load()
+        self.module._save({'active': 'a', 'pending': 'b', 'started': True})
+        self.module._slot = 'b'
+        self.module._trial = True
+        class Reboot(Exception):
+            pass
+        async def restart():
+            raise Reboot()
+        with patch.object(time, 'ticks_ms', lambda: 0, create=True), patch.object(self.module, '_restart', restart):
+            with self.assertRaises(Reboot):
+                asyncio.run(self.module.guard())
+        self.assertFalse(self.module._trial)
+        self.assertEqual(self.module._state['active'], 'b')
+
+    def test_application_failure_keeps_trial_reachable(self):
+        self.module._slot = 'b'
+        self.module._trial = True
+        async def failed_app():
+            raise ValueError('repair me')
+        import sys
+        old_path = sys.path[:]
+        try:
+            with patch.dict('sys.modules', application=types.SimpleNamespace(main=failed_app)):
+                asyncio.run(self.module.run_application())
+        finally:
+            sys.path[:] = old_path
+        self.assertTrue(self.module._trial)
+        self.assertIn('repair me', self.module._app_error)
+
+    def test_trial_connectivity_before_mqtt_initialization(self):
+        path = Path(__file__).resolve().parents[1] / 'src/mqtt.py'
+        spec = importlib.util.spec_from_file_location('mqtt', path)
+        mqtt = importlib.util.module_from_spec(spec)
+        with patch.dict('sys.modules', lib_mqtt_as=types.SimpleNamespace(MQTTClient=object)):
+            spec.loader.exec_module(mqtt)
+        with patch.dict('sys.modules', mqtt=mqtt):
+            self.assertFalse(self.module._connected())
+            mqtt.client = types.SimpleNamespace(is_connected=lambda: True)
+            self.assertTrue(self.module._connected())
 
     def begin_upload(self):
         source = b'async def main():\n    pass\n'

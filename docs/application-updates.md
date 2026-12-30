@@ -24,7 +24,7 @@ The heating application uses this contract: `application.main()` calls
 `runner.control_main()`, which owns the sensor, heating, heartbeat, and command
 tasks. `heating_logic.py` includes automatic/manual control and fault handling.
 It reuses the stable Wi-Fi/MQTT services. A control task failure
-disarms outputs and propagates to the update runtime. Read [controller.md](controller.md)
+stops outputs and propagates to the update runtime. Read [controller.md](controller.md)
 before connecting equipment.
 
 Limits:
@@ -60,7 +60,7 @@ transfer offsets in RAM and the client resumes a matching manifest. Repeated
 chunks are accepted only if their bytes match. Use `--update abort` to abandon
 a different in-progress transfer. After a Pico reset, upload progress is lost;
 rerun the upload from the beginning. An incomplete slot is never selected for
-boot. Staging and upload operations disarm the controller through its
+boot. Staging and upload operations stop the controller through its
 `prepare_update()` hook.
 
 To package another application directory without an HTTPS URL:
@@ -97,7 +97,7 @@ provisioning an appropriate trust anchor before deployment.
 an explicit certificate, key, and bind address. It does not create an internet
 endpoint. No permanent external update hosting has been configured.
 
-## Stage, test, and confirm
+## Stage and activate
 
 ```sh
 .venv/bin/python mqtt_client.py --update status
@@ -108,13 +108,12 @@ endpoint. No permanent external update hosting has been configured.
 ```
 
 Activation schedules a reboot two seconds later. Allow the Pico time to reconnect
-before requesting status. Startup can take tens of seconds. During the trial:
+before requesting status. Startup can take tens of seconds, including an automatic
+second reboot after trial acceptance:
 
 ```sh
 .venv/bin/python mqtt_client.py --update status
 .venv/bin/python mqtt_client.py --eval "__import__('application').version"
-.venv/bin/python mqtt_client.py --update confirm
-.venv/bin/python mqtt_client.py --update reboot
 ```
 
 Equivalent interactive commands are:
@@ -125,23 +124,24 @@ update upload build/grijanje-dev-2
 update abort
 update stage HTTPS_MANIFEST_URL MANIFEST_SHA256
 update activate
-update confirm
 update reboot
 update rollback
 ```
 
-The confirmation deadline is 120 seconds from the development event loop starting,
-including network startup time. A trial activates an 8-second hardware watchdog.
-The guard task feeds it while the event loop is responsive. If the application
-raises an exception, returns from `main()`, hangs without feeding the watchdog,
-or remains unconfirmed at the deadline, the device resets and selects the last
-accepted application. With no previously accepted application, it returns to
-the console-only runtime.
+The trial checks only Wi-Fi and MQTT connectivity. Once both are connected, the
+guard automatically accepts the candidate and reboots to clear the trial
+watchdog. No manual confirmation or working temperature sensors are required.
+The previous application is retained for rollback. Application exceptions remain
+visible in `app_error` and leave networking/the console running for remote repair;
+they do not prevent connectivity-based acceptance.
 
-Confirmation marks the running application accepted and retains its predecessor
-for rollback. The watchdog remains enabled until reboot because it cannot be
-disabled in software on this platform. Reboot after confirmation before staging
-another update; normal accepted boots do not enable the watchdog.
+If connectivity is not established within 120 seconds from the development
+event loop starting, the device resets and selects the last accepted application.
+An eight-second hardware watchdog also resets an unresponsive trial event loop.
+With no previously accepted application it returns to the console-only runtime.
+Normal accepted boots do not enable the watchdog. The low-level `update confirm`
+operation remains available during a trial and requires connectivity; if used
+manually, follow it with `update reboot` to clear the watchdog.
 
 `update rollback` rejects a pending trial or switches to the previous accepted
 application and reboots. Preparing another candidate reuses the inactive slot,
