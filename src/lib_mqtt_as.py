@@ -144,6 +144,8 @@ class MQTT_base:
     async def _as_read(self, n, sock=None):  # OSError caught by superclass
         if sock is None:
             sock = self._sock
+        if sock is None:
+            raise OSError(-1)
         data = b''
         t = ticks_ms()
         while len(data) < n:
@@ -167,6 +169,8 @@ class MQTT_base:
     async def _as_write(self, bytes_wr, length=0, sock=None):
         if sock is None:
             sock = self._sock
+        if sock is None:
+            raise OSError(-1)
         if length:
             bytes_wr = bytes_wr[:length]
         t = ticks_ms()
@@ -308,8 +312,12 @@ class MQTT_base:
         self.close()
 
     def close(self):
-        if self._sock is not None:
-            self._sock.close()
+        sock, self._sock = self._sock, None
+        if sock is not None:
+            try:
+                sock.close()
+            except OSError:
+                pass
 
     async def _await_pid(self, pid):
         t = ticks_ms()
@@ -398,6 +406,8 @@ class MQTT_base:
     # messages processed internally.
     # Immediate return if no data available. Called from ._handle_msg().
     async def wait_msg(self):
+        if self._sock is None:
+            raise OSError(-1)
         res = self._sock.read(1)  # Throws OSError on WiFi fail
         if res is None:
             return
@@ -496,6 +506,11 @@ class MQTTClient(MQTT_base):
             self._ping_interval = p_i
         self._in_connect = False
         self._has_connected = False  # Define 'Clean Session' value to use.
+        self._connection_generation = 0
+        self.connection_attempts = 0
+        self.connection_failures = 0
+        self.last_connect_error = None
+        self.last_connected_ms = None
         if ESP8266:
             import esp
             esp.sleep_type(0)  # Improve connection integrity at cost of power consumption.
@@ -553,36 +568,38 @@ class MQTTClient(MQTT_base):
         print('[MQTTAS]: Got reliable connection')
 
     async def connect(self):
-        if not self._has_connected:
-            await self.wifi_connect()  # On 1st call, caller handles error
-            # Note this blocks if DNS lookup occurs. Do it once to prevent
-            # blocking during later internet outage:
-            self._addr = socket.getaddrinfo(self.server, self.port)[0][-1]
-        self._in_connect = True  # Disable low level ._isconnected check
         clean = self._clean if self._has_connected else self._clean_init
-        lan_connect_failed_counter = 0
-        lan_connect_failed_max = 10
-        while True:
-            try:
-                print("[MQTTAS]: Trying to connect")
-                if not lan.check_link():
-                    raise
-                else:
-                    await self._connect(clean)
-                    break
-            except Exception:
-                lan_connect_failed_counter += 1
-                print(f"[MQTTAS]: Cant connect; retry {lan_connect_failed_counter}/{lan_connect_failed_max}")
-                if lan_connect_failed_counter >= lan_connect_failed_max:
-                    lan_connect_failed_counter = 0
-                    lan.request_reboot()
-                await asyncio.sleep(10)
-                # self.close()
-                # raise
+        self._isconnected = False
+        self._in_connect = False
+        self.close()
+        self.connection_attempts += 1
+        try:
+            await self.wifi_connect()
+            # Dynamic DNS may change while this device is running. Resolve again
+            # on EVERY attempt, including retries after failed TCP/TLS handshakes.
+            # MicroPython's resolver is synchronous; its platform timeout applies.
+            self._addr = socket.getaddrinfo(self.server, self.port, 0, socket.SOCK_STREAM)[0][-1]
+            print('[MQTTAS]: Trying broker address', self._addr)
+            async with self.lock:
+                # Never interleave old publisher/ping traffic with MQTT CONNECT.
+                self._in_connect = True
+                await asyncio.wait_for(self._connect(clean), 30)
+        except BaseException as exc:
+            self.connection_failures += 1
+            self.last_connect_error = type(exc).__name__ + ': ' + str(exc)
+            self._isconnected = False
+            self.close()
+            raise
+        finally:
+            self._in_connect = False
         self.rcv_pids.clear()
         # If we get here without error broker/LAN must be up.
         self._isconnected = True
-        self._in_connect = False  # Low level code can now check connectivity.
+        self._connection_generation += 1
+        generation = self._connection_generation
+        self.last_rx = ticks_ms()
+        self.last_connected_ms = self.last_rx
+        self.last_connect_error = None
         loop = asyncio.get_event_loop()
         loop.create_task(self._wifi_handler(True))  # User handler.
         if not self._has_connected:
@@ -590,46 +607,50 @@ class MQTTClient(MQTT_base):
             loop.create_task(
                 self._keep_connected())  # Runs forever unless user issues .disconnect()
 
-        loop.create_task(self._handle_msg())  # Tasks quit on connection fail.
-        loop.create_task(self._keep_alive())
+        loop.create_task(self._handle_msg(generation))
+        loop.create_task(self._keep_alive(generation))
         if self.DEBUG:
-            loop.create_task(self._memory())
+            loop.create_task(self._memory(generation))
         loop.create_task(self._connect_handler(self))  # User handler.
 
     # Launched by .connect(). Runs until connectivity fails. Checks for and
     # handles incoming messages.
-    async def _handle_msg(self):
+    async def _handle_msg(self, generation):
         try:
-            while self.isconnected():
+            while self._isconnected and generation == self._connection_generation:
                 async with self.lock:
+                    if not self._isconnected or generation != self._connection_generation:
+                        break
                     await self.wait_msg()  # Immediate return if no message
                 await asyncio.sleep_ms(_DEFAULT_MS)  # Let other tasks get lock
 
-        except OSError:
-            pass
-        self._reconnect()  # Broker or WiFi fail.
+        except Exception as exc:
+            print('[MQTTAS]: Receive failed:', type(exc).__name__)
+        if generation == self._connection_generation:
+            self._reconnect()
 
     # Keep broker alive MQTT spec 3.1.2.10 Keep Alive.
     # Runs until ping failure or no response in keepalive period.
-    async def _keep_alive(self):
-        while self.isconnected():
-            pings_due = ticks_diff(ticks_ms(), self.last_rx) // self._ping_interval
-            if pings_due >= 4:
-                print('[MQTTAS]: Reconnect: broker fail.')
-                break
-            elif pings_due >= 1:
-                try:
-                    await self._ping()
-                except OSError:
+    async def _keep_alive(self, generation):
+        try:
+            while self._isconnected and generation == self._connection_generation:
+                pings_due = ticks_diff(ticks_ms(), self.last_rx) // self._ping_interval
+                if pings_due >= 4:
+                    print('[MQTTAS]: Reconnect: broker fail.')
                     break
-            await asyncio.sleep(1)
-        self._reconnect()  # Broker or WiFi fail.
+                elif pings_due >= 1:
+                    await self._ping()
+                await asyncio.sleep(1)
+        except Exception as exc:
+            print('[MQTTAS]: Keepalive failed:', type(exc).__name__)
+        if generation == self._connection_generation:
+            self._reconnect()
 
     # DEBUG: show RAM messages.
-    async def _memory(self):
+    async def _memory(self, generation):
         global gc_mem_free, gc_mem_alloc
         count = 0
-        while self.isconnected():  # Ensure just one instance.
+        while self._isconnected and generation == self._connection_generation:
             await asyncio.sleep(1)  # Quick response to outage.
             count += 1
             count %= 20
@@ -667,7 +688,7 @@ class MQTTClient(MQTT_base):
     # broker connection. Must handle conditions at edge of WiFi range.
     async def _keep_connected(self):
         while self._has_connected:
-            if self.isconnected():  # Pause for 1 second
+            if self._isconnected:
                 await asyncio.sleep(1)
                 gc.collect()
             else:
@@ -676,10 +697,6 @@ class MQTTClient(MQTT_base):
                 else:
                     self._sta_if.disconnect()
                 await asyncio.sleep(1)
-                try:
-                    await self.wifi_connect()
-                except OSError:
-                    continue
                 if not self._has_connected:  # User has issued the terminal .disconnect()
                     print('[MQTTAS]: Disconnected, exiting _keep_connected')
                     break
@@ -687,12 +704,13 @@ class MQTTClient(MQTT_base):
                     await self.connect()
                     # Now has set ._isconnected and scheduled _connect_handler().
                     print('[MQTTAS]: Reconnect OK!')
-                except OSError as e:
+                except Exception as e:
                     print('[MQTTAS]: Error in reconnect.', e)
                     # Can get ECONNABORTED or -1. The latter signifies no or bad CONNACK received.
                     self.close()  # Disconnect and try again.
                     self._in_connect = False
                     self._isconnected = False
+                    await asyncio.sleep(10)
         print('[MQTTAS]: Disconnected, exited _keep_connected')
 
     async def subscribe(self, topic, qos=0):
